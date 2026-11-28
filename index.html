@@ -125,6 +125,13 @@ footer { text-align:center; color:var(--muted); font-size:12px; padding:20px; }
 </section>
 
 <section class="card">
+  <h2>New design opportunities</h2>
+  <div id="liveLeads">
+    <p class="note">Loading opportunities...</p>
+  </div>
+</section>
+
+<section class="card">
   <h2>My saved leads</h2>
   <label for="leadTitle">Business or opportunity</label>
   <input id="leadTitle" placeholder="Enter a business or request title">
@@ -324,5 +331,62 @@ function renderLeads() {
 renderSources();
 renderLeads();
 </script>
+  
+<script>
+async function loadLiveLeads() {
+  const container = document.getElementById("liveLeads");
+
+  try {
+    const response = await fetch("leads.json");
+
+    if (!response.ok) {
+      throw new Error("Could not load leads");
+    }
+
+    const leads = await response.json();
+    container.replaceChildren();
+
+    if (!leads.length) {
+      container.textContent = "No opportunities found yet. Check back after the next update.";
+      return;
+    }
+
+    leads.forEach(lead => {
+      const article = document.createElement("article");
+      article.style.padding = "12px 0";
+      article.style.borderBottom = "1px solid #ddd";
+
+      const heading = document.createElement("h3");
+      heading.textContent = lead.title || "Untitled opportunity";
+
+      const date = document.createElement("p");
+      date.textContent = lead.date || "Date unavailable";
+
+      const summary = document.createElement("p");
+      summary.textContent = lead.summary || "";
+
+      article.append(heading, date, summary);
+
+      if (lead.link) {
+        const link = document.createElement("a");
+        link.href = lead.link;
+        link.textContent = "View original listing";
+        link.target = "_blank";
+        link.rel = "noopener noreferrer";
+        article.append(link);
+      }
+
+      container.append(article);
+    });
+
+  } catch (error) {
+    container.textContent = "Unable to load opportunities. Please try again later.";
+    console.error(error);
+  }
+}
+
+loadLiveLeads();
+</script>
+
 </body>
 </html>
