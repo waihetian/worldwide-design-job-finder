@@ -12,6 +12,7 @@ permissions:
 jobs:
   update:
     runs-on: ubuntu-latest
+
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
@@ -19,11 +20,13 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
-          python-version: "3.x"
+          python-version: "3.12"
 
       - name: Collect Google Alert results
         env:
-          RSS_URL: ${{ secrets.GOOGLE_ALERTS_RSS }}
+          RSS_URLS: |
+            ${{ secrets.GOOGLE_ALERTS_RSS }}
+            ${{ secrets.GOOGLE_ALERTS_RSS_2 }}
         run: |
           python - <<'PY'
           import os
@@ -36,19 +39,39 @@ jobs:
               def __init__(self):
                   super().__init__()
                   self.parts = []
+
               def handle_data(self, data):
                   self.parts.append(data)
 
-          url = os.environ["RSS_URL"]
-          request = urllib.request.Request(
-              url, headers={"User-Agent": "WorldwideLeadFinder/1.0"}
-          )
-          with urllib.request.urlopen(request, timeout=30) as response:
-              root = ET.fromstring(response.read())
+          urls = [
+              url.strip()
+              for url in os.environ["RSS_URLS"].splitlines()
+              if url.strip()
+          ]
 
-          entries = []
-          for entry in root.iter():
-              if entry.tag.endswith("entry") or entry.tag.endswith("item"):
+          if not urls:
+              raise ValueError("No RSS feed addresses found in GitHub secrets.")
+
+          all_entries = []
+          seen = set()
+
+          for url in urls:
+              print("Checking an RSS feed...")
+
+              request = urllib.request.Request(
+                  url,
+                  headers={"User-Agent": "WorldwideLeadFinder/1.0"}
+              )
+
+              with urllib.request.urlopen(request, timeout=30) as response:
+                  root = ET.fromstring(response.read())
+
+              feed_count = 0
+
+              for entry in root.iter():
+                  if not entry.tag.endswith(("entry", "item")):
+                      continue
+
                   def get_text(name):
                       for child in entry:
                           if child.tag.endswith(name):
@@ -56,6 +79,7 @@ jobs:
                       return ""
 
                   link = ""
+
                   for child in entry:
                       if child.tag.endswith("link"):
                           link = child.attrib.get("href") or child.text or ""
@@ -64,20 +88,37 @@ jobs:
 
                   title = get_text("title")
                   summary = get_text("summary") or get_text("description")
+                  date = (
+                      get_text("published")
+                      or get_text("updated")
+                      or get_text("pubDate")
+                  )
+
                   parser = TextExtractor()
                   parser.feed(summary)
 
-                  entries.append({
+                  key = link or (title + date)
+
+                  if key in seen:
+                      continue
+
+                  seen.add(key)
+
+                  all_entries.append({
                       "title": title,
                       "link": link,
-                      "date": get_text("published") or get_text("updated") or get_text("pubDate"),
+                      "date": date,
                       "summary": " ".join(parser.parts).strip()
                   })
 
-          with open("leads.json", "w", encoding="utf-8") as file:
-              json.dump(entries, file, ensure_ascii=False, indent=2)
+                  feed_count += 1
 
-          print(f"Collected {len(entries)} alert results.")
+              print(f"Found {feed_count} new entries in this feed.")
+
+          with open("leads.json", "w", encoding="utf-8") as file:
+              json.dump(all_entries, file, ensure_ascii=False, indent=2)
+
+          print(f"Total collected: {len(all_entries)} entries.")
           PY
 
       - name: Save updated leads
