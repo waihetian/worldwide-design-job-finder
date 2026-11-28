@@ -1,0 +1,89 @@
+
+name: Update design leads
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 */6 * * *"
+
+permissions:
+  contents: write
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.x"
+
+      - name: Collect Google Alert results
+        env:
+          RSS_URL: ${{ secrets.GOOGLE_ALERTS_RSS }}
+        run: |
+          python - <<'PY'
+          import os
+          import json
+          import urllib.request
+          import xml.etree.ElementTree as ET
+          from html.parser import HTMLParser
+
+          class TextExtractor(HTMLParser):
+              def __init__(self):
+                  super().__init__()
+                  self.parts = []
+              def handle_data(self, data):
+                  self.parts.append(data)
+
+          url = os.environ["RSS_URL"]
+          request = urllib.request.Request(
+              url, headers={"User-Agent": "WorldwideLeadFinder/1.0"}
+          )
+          with urllib.request.urlopen(request, timeout=30) as response:
+              root = ET.fromstring(response.read())
+
+          entries = []
+          for entry in root.iter():
+              if entry.tag.endswith("entry") or entry.tag.endswith("item"):
+                  def get_text(name):
+                      for child in entry:
+                          if child.tag.endswith(name):
+                              return "".join(child.itertext()).strip()
+                      return ""
+
+                  link = ""
+                  for child in entry:
+                      if child.tag.endswith("link"):
+                          link = child.attrib.get("href") or child.text or ""
+                          if child.attrib.get("rel", "alternate") == "alternate":
+                              break
+
+                  title = get_text("title")
+                  summary = get_text("summary") or get_text("description")
+                  parser = TextExtractor()
+                  parser.feed(summary)
+
+                  entries.append({
+                      "title": title,
+                      "link": link,
+                      "date": get_text("published") or get_text("updated") or get_text("pubDate"),
+                      "summary": " ".join(parser.parts).strip()
+                  })
+
+          with open("leads.json", "w", encoding="utf-8") as file:
+              json.dump(entries, file, ensure_ascii=False, indent=2)
+
+          print(f"Collected {len(entries)} alert results.")
+          PY
+
+      - name: Save updated leads
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add leads.json
+          git diff --cached --quiet || git commit -m "Update design leads"
+          git push
